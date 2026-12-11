@@ -1,0 +1,559 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Robo-Simulator (MQTT)</title>
+<script src="https://unpkg.com/mqtt@5/dist/mqtt.min.js"></script>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#eceef1,#141517);--card:light-dark(#fff,#1e2023);--ink:light-dark(#111214,#eceef0);--mute:light-dark(#5a5f67,#9ea4ac);--line:light-dark(#c9ccd1,#3a3d42);--or:#ff6a1a;--bl:light-dark(#0b4f8a,#5aa7ee);--ok:light-dark(#1a7f37,#4ac26b);--err:light-dark(#c62828,#ff6b6b);--warn:light-dark(#9a6700,#e3b341)}
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.45 system-ui,sans-serif;background:var(--bg);color:var(--ink)}
+header{padding:14px 20px 6px}
+h1{margin:0;font-size:20px}
+header p{margin:2px 0 0;color:var(--mute)}
+main{display:grid;grid-template-columns:minmax(0,1fr) 360px;gap:14px;padding:14px 20px 20px}
+@media(max-width:900px){main{grid-template-columns:1fr}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 14px}
+.card h2{margin:0 0 8px;font-size:14px;text-transform:uppercase;letter-spacing:.04em;color:var(--mute)}
+.col{display:flex;flex-direction:column;gap:14px;min-width:0}
+label{display:block;font-size:13px;color:var(--mute);margin-top:6px}
+input[type=text]{width:100%;padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:transparent;color:var(--ink);font:14px ui-monospace,monospace}
+button{padding:6px 12px;border:1px solid var(--line);border-radius:6px;background:light-dark(#f4f5f7,#2a2d31);color:var(--ink);cursor:pointer;font:inherit}
+button:hover{border-color:var(--or)}
+button.primary{background:var(--or);border-color:var(--or);color:#fff}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.status{display:inline-flex;align-items:center;gap:6px;font-size:13px}
+.dot{width:10px;height:10px;border-radius:50%;background:var(--mute)}
+.dot.on{background:var(--ok)}.dot.err{background:var(--err)}.dot.wait{background:var(--warn)}
+code,.mono{font-family:ui-monospace,monospace;font-size:13px}
+.topics{font-size:12px;color:var(--mute);margin-top:6px}
+canvas{width:100%;display:block;border-radius:8px;background:light-dark(#f7f8fa,#18191c)}
+.motors{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px}
+.motor{font-size:13px}
+.bar{height:10px;border-radius:5px;background:var(--line);overflow:hidden;margin-top:3px}
+.bar>div{height:100%;width:0;background:var(--or);transition:width .2s}
+.bar.back>div{background:var(--bl)}
+.grid7{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.grid7 button{padding:6px 4px;font-size:13px}
+#log{height:260px;overflow:auto;font:12px/1.4 ui-monospace,monospace;border:1px solid var(--line);border-radius:6px;padding:6px}
+#log div{padding:2px 0;border-bottom:1px dashed var(--line);word-break:break-all}
+#log .t{color:var(--mute)}#log .ok{color:var(--ok)}#log .err{color:var(--err)}#log .warn{color:var(--warn)}#log .out{color:var(--bl)}
+input[type=range]{width:100%}
+select{padding:4px 6px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--ink);font:14px ui-monospace,monospace}
+input:disabled{opacity:.6}
+details{font-size:13px;color:var(--mute)}
+details pre{background:light-dark(#f4f5f7,#2a2d31);padding:8px;border-radius:6px;color:var(--ink)}
+.hint{display:none;margin-top:8px;padding:8px;border-radius:6px;border:1px solid var(--err);font-size:13px}
+.hint.show{display:block}
+</style>
+</head>
+<body>
+<header>
+  <h1>Robo-Simulator</h1>
+  <p>Empfängt Fahrbefehle über MQTT (<code>robos/&lt;name&gt;/movement</code>) und sendet Poti-Werte (<code>robos/&lt;name&gt;/current_speed</code>) – wie die Firmware des ESP32. Mehrere Robos möglich. Die Feldränder sind verbunden (wie bei Pacman).</p>
+</header>
+<main>
+  <div class="col">
+    <div class="card">
+      <h2>Spielfeld</h2>
+      <canvas id="field" width="900" height="600"></canvas>
+      <div class="row" style="margin-top:10px">
+        <label for="activeRobo" style="margin:0">Ausgewählter Robo (auch per Klick aufs Feld):</label>
+        <select id="activeRobo"></select>
+      </div>
+      <div class="motors">
+        <div class="motor">Motor links: <span id="mlTxt" class="mono">stopp</span><div class="bar" id="mlBar"><div></div></div></div>
+        <div class="motor">Motor rechts: <span id="mrTxt" class="mono">stopp</span><div class="bar" id="mrBar"><div></div></div></div>
+      </div>
+      <div class="row" style="margin-top:10px">
+        <button id="btnReset">Alle zurücksetzen</button>
+        <button id="btnClearTrail">Spuren löschen</button>
+        <button id="btnStop">Alle Motoren aus</button>
+        <span class="mono" id="pose" style="color:var(--mute)"></span>
+      </div>
+    </div>
+    <div class="card">
+      <h2>Lokale Testbefehle (ohne Broker)</h2>
+      <p style="margin:0 0 8px;font-size:13px;color:var(--mute)">Menüpunkte 1–7 aus <code>robo_control.py</code> mit der aktuellen Poti-Geschwindigkeit, direkt im Simulator für den ausgewählten Robo ausgeführt.</p>
+      <div class="grid7" id="testBtns"></div>
+    </div>
+  </div>
+  <div class="col">
+    <div class="card">
+      <h2>Verbindung</h2>
+      <label for="url">Broker (WebSocket)</label>
+      <input type="text" id="url">
+      <label for="name">Robo-Name(n) – Komma-getrennt, <code>*</code> = alle</label>
+      <input type="text" id="name" placeholder="rob1, rob2 oder *">
+      <div class="row" style="margin-top:10px">
+        <button class="primary" id="btnConnect">Verbinden</button>
+        <span class="status"><span class="dot" id="dot"></span><span id="statusTxt">getrennt</span></span>
+      </div>
+      <div class="topics mono" id="topics"></div>
+      <div class="hint" id="hint">Keine Verbindung. Der Broker braucht einen <b>WebSocket-Listener</b> (siehe unten). Seite lokal öffnen (<code>file://</code> oder <code>http://</code>), nicht über <code>https://</code> – sonst blockiert der Browser <code>ws://</code>.</div>
+      <details style="margin-top:8px">
+        <summary>mosquitto für WebSockets konfigurieren</summary>
+        <pre>listener 1883
+listener 9001
+protocol websockets
+allow_anonymous true</pre>
+        In <code>mosquitto.conf</code> eintragen, Broker neu starten. URL dann <code>ws://&lt;broker-ip&gt;:9001</code>.
+      </details>
+    </div>
+    <div class="card">
+      <h2>Poti (current_speed)</h2>
+      <div class="row"><input type="range" id="poti" min="0" max="4095" value="2048"></div>
+      <div class="row" style="justify-content:space-between">
+        <span class="mono">Rohwert: <b id="potiVal">2048</b> (≈ <span id="potiPct">50</span> %)</span>
+        <label style="margin:0"><input type="checkbox" id="potiSend" checked> jede Sekunde senden</label>
+      </div>
+    </div>
+    <div class="card">
+      <h2>Nachrichten</h2>
+      <div id="log"></div>
+      <div class="row" style="margin-top:6px"><button id="btnClearLog">Log leeren</button></div>
+    </div>
+  </div>
+</main>
+<script>
+"use strict";
+// ---------- Einstellungen ----------
+const FIELD_W = 300, FIELD_H = 200;   // Spielfeld in cm
+const ROBO_LEN = 22, ROBO_WID = 18;  // Robo in cm
+const WHEEL_BASE = 16;               // Abstand der Räder in cm
+const V_MAX = 40;                    // cm/s bei speed 100
+const ADC_MAX = 4095;
+const POTI_INTERVALL_MS = 1000;
+const LOG_MAX = 100;
+// Menüpunkt -> (Faktor links, Faktor rechts), wie MOTOR_FACTORS in robo_control.py
+const MOTOR_FACTORS = {
+  1: [1, 1, "vorwärts"], 2: [0.5, 1, "vorwärts links"], 3: [1, 0.5, "vorwärts rechts"],
+  4: [-1, -1, "rückwärts"], 5: [-0.5, -1, "rückwärts links"], 6: [-1, -0.5, "rückwärts rechts"],
+  7: [0, 0, "halt"],
+};
+
+const $ = id => document.getElementById(id);
+
+// ---------- Motor (wie Klasse Motor der Firmware) ----------
+class Motor {
+  constructor() { this.stopp(); }
+  setze(direction, speed) {
+    const n = Math.trunc(Number(speed));          // int(speed)
+    if (typeof speed === "boolean" || speed === null || speed === "" || !Number.isFinite(n)) {
+      throw new TypeError("speed ist keine Zahl: " + JSON.stringify(speed));
+    }
+    this.speed = Math.max(0, Math.min(100, n));
+    this.direction = direction === "forward" ? "forward" : "backward";
+    this.unknownDir = direction !== "forward" && direction !== "backward";
+  }
+  stopp() { this.speed = 0; this.direction = "stopp"; this.unknownDir = false; }
+  velocity() { // cm/s, rückwärts negativ
+    if (this.direction === "stopp") return 0;
+    return (this.direction === "forward" ? 1 : -1) * this.speed / 100 * V_MAX;
+  }
+}
+
+// ---------- Robos ----------
+const COLORS = ["#ff6a1a", "#1f8fe0", "#22a355", "#a855d8", "#d4a20b", "#e0457b", "#13a8a0", "#8a6a4a"];
+const robos = new Map();   // Name -> Robo
+let activeName = null;
+let wildcard = false;      // true bei "*": Robos entstehen bei der ersten Nachricht
+
+function startSlot(i) {    // Startplätze im Raster, Blick nach oben
+  const col = i % 6, row = Math.floor(i / 6) % 3;
+  return [25 + col * 50, 50 + row * 50];
+}
+
+function resetRobo(r) {
+  [r.x, r.y] = startSlot(r.index);
+  r.th = -Math.PI / 2;
+  r.wheelL = r.wheelR = 0;
+  r.trail = [];
+}
+
+function getRobo(name) {
+  let r = robos.get(name);
+  if (r) return r;
+  const index = robos.size;
+  r = { name, index, color: COLORS[index % COLORS.length], motorL: new Motor(), motorR: new Motor() };
+  resetRobo(r);
+  robos.set(name, r);
+  if (activeName === null) activeName = name;
+  updateRoboSelect();
+  return r;
+}
+
+function activeRobo() { return activeName === null ? null : robos.get(activeName) || null; }
+
+function stopAll() {
+  for (const r of robos.values()) { r.motorL.stopp(); r.motorR.stopp(); }
+  updateMotorUI();
+}
+
+function parseNames() {
+  const raw = $("name").value.trim();
+  if (raw === "*") return { wildcard: true, names: [] };
+  const names = [...new Set(raw.split(",").map(s => s.trim()).filter(Boolean))];
+  return { wildcard: false, names: names.length ? names : ["rob"] };
+}
+
+function rebuildRobos() {
+  const p = parseNames();
+  robos.clear(); activeName = null; wildcard = p.wildcard;
+  for (const n of p.names) getRobo(n);
+  updateRoboSelect(); updateMotorUI(); showTopics();
+}
+
+function updateRoboSelect() {
+  const sel = $("activeRobo");
+  sel.innerHTML = "";
+  if (robos.size === 0) {
+    const o = document.createElement("option");
+    o.textContent = "– noch kein Robo –"; o.value = "";
+    sel.append(o);
+    return;
+  }
+  for (const r of robos.values()) {
+    const o = document.createElement("option");
+    o.value = r.name; o.textContent = r.name; o.style.color = r.color;
+    sel.append(o);
+  }
+  sel.value = activeName;
+}
+
+// ---------- Fahrbefehl auswerten (wie Robo.callback der Firmware) ----------
+function applyCommand(text, source, r) {
+  const motorL = r.motorL, motorR = r.motorR;
+  let befehl, links, rechts;
+  try {
+    befehl = JSON.parse(text);
+    if (befehl === null || typeof befehl !== "object") throw new TypeError("kein JSON-Objekt");
+    links = befehl["motor_left"];
+    rechts = befehl["motor_right"];
+    if (links === undefined) throw new Error("Schlüssel motor_left fehlt");
+    if (rechts === undefined) throw new Error("Schlüssel motor_right fehlt");
+    for (const [n, m] of [["motor_left", links], ["motor_right", rechts]]) {
+      if (m === null || typeof m !== "object") throw new TypeError(n + " ist kein Objekt");
+      if (!("direction" in m)) throw new Error("Schlüssel " + n + ".direction fehlt");
+      if (!("speed" in m)) throw new Error("Schlüssel " + n + ".speed fehlt");
+    }
+  } catch (e) {
+    log(source, text, "err", "Ungültiger Fahrbefehl – " + e.message);
+    return;
+  }
+  // Firmware setzt erst links, dann rechts; ein Fehler rechts lässt links gesetzt.
+  try {
+    motorL.setze(links.direction, links.speed);
+    motorR.setze(rechts.direction, rechts.speed);
+  } catch (e) {
+    log(source, text, "err", "Ungültiger Fahrbefehl – " + e.message);
+    updateMotorUI();
+    return;
+  }
+  const warn = [];
+  if (motorL.unknownDir) warn.push(`motor_left.direction "${links.direction}" → wird als backward behandelt`);
+  if (motorR.unknownDir) warn.push(`motor_right.direction "${rechts.direction}" → wird als backward behandelt`);
+  for (const [n, m] of [["motor_left", links], ["motor_right", rechts]]) {
+    const s = Number(m.speed);
+    if (s < 0 || s > 100) warn.push(`${n}.speed ${m.speed} → auf 0–100 begrenzt`);
+  }
+  log(source, text, warn.length ? "warn" : "ok", warn.length ? warn.join("; ") : "ok");
+  updateMotorUI();
+}
+
+function updateMotorUI() {
+  const r = activeRobo();
+  for (const [side, txt, bar] of [["motorL", "mlTxt", "mlBar"], ["motorR", "mrTxt", "mrBar"]]) {
+    const m = r ? r[side] : { direction: "stopp", speed: 0 };
+    $(txt).textContent = m.direction === "stopp" ? "stopp" : `${m.direction} ${m.speed} %`;
+    $(bar).classList.toggle("back", m.direction === "backward");
+    $(bar).firstElementChild.style.width = (m.direction === "stopp" ? 0 : m.speed) + "%";
+  }
+}
+
+// ---------- Kinematik (Differentialantrieb) ----------
+function step(dt) {
+  for (const r of robos.values()) stepRobo(r, dt);
+}
+
+function stepRobo(robo, dt) {
+  const vl = robo.motorL.velocity(), vr = robo.motorR.velocity();
+  const v = (vl + vr) / 2, w = (vr - vl) / WHEEL_BASE;
+  // Canvas-y zeigt nach unten: Drehung im Uhrzeigersinn = th wächst.
+  // Linkes Rad schneller -> Rechtskurve -> th wächst.
+  robo.th -= w * dt;
+  const nx = robo.x + v * Math.cos(robo.th) * dt;
+  const ny = robo.y + v * Math.sin(robo.th) * dt;
+  // Ränder verbunden (wie bei Pacman): rechts raus -> links rein, oben raus -> unten rein
+  const cx = ((nx % FIELD_W) + FIELD_W) % FIELD_W;
+  const cy = ((ny % FIELD_H) + FIELD_H) % FIELD_H;
+  const wrapped = cx !== nx || cy !== ny;
+  robo.x = cx; robo.y = cy;
+  robo.wheelL += vl * dt; robo.wheelR += vr * dt;
+  if (wrapped && robo.trail.length) robo.trail.push(null);   // Spur unterbrechen
+  if (v !== 0 || w !== 0) {
+    const trail = robo.trail, last = trail[trail.length - 1];
+    if (!last || Math.hypot(last[0] - robo.x, last[1] - robo.y) > 1) {
+      trail.push([robo.x, robo.y]);
+      if (trail.length > 3000) trail.shift();
+    }
+  }
+}
+
+// ---------- Zeichnen ----------
+const cv = $("field"), ctx = cv.getContext("2d");
+function css(name) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
+
+function draw() {
+  const s = cv.width / FIELD_W;
+  const ink = css("--ink"), line = css("--line"), mute = css("--mute"), or = css("--or"), bl = css("--bl");
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  // Raster alle 10 cm, kräftiger alle 50 cm
+  for (let x = 0; x <= FIELD_W; x += 10) {
+    ctx.strokeStyle = line; ctx.globalAlpha = x % 50 ? 0.35 : 0.9; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(x * s, 0); ctx.lineTo(x * s, cv.height); ctx.stroke();
+  }
+  for (let y = 0; y <= FIELD_H; y += 10) {
+    ctx.strokeStyle = line; ctx.globalAlpha = y % 50 ? 0.35 : 0.9;
+    ctx.beginPath(); ctx.moveTo(0, y * s); ctx.lineTo(cv.width, y * s); ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = mute; ctx.font = "12px ui-monospace,monospace";
+  ctx.fillText("Raster 10 cm", 6, cv.height - 6);
+  if (robos.size === 0) {
+    ctx.textAlign = "center"; ctx.font = "16px system-ui,sans-serif";
+    ctx.fillText(wildcard ? "Warte auf Fahrbefehle auf robos/+/movement …" : "Kein Robo", cv.width / 2, cv.height / 2);
+    ctx.textAlign = "start";
+  }
+  // Spuren
+  for (const r of robos.values()) {
+    const trail = r.trail;
+    if (trail.length < 2) continue;
+    ctx.strokeStyle = r.color; ctx.globalAlpha = 0.45; ctx.lineWidth = 2;
+    ctx.beginPath();
+    let neu = true;   // nach Rand-Übergang (null) neuen Teilpfad beginnen
+    for (const p of trail) {
+      if (p === null) { neu = true; continue; }
+      if (neu) { ctx.moveTo(p[0] * s, p[1] * s); neu = false; }
+      else ctx.lineTo(p[0] * s, p[1] * s);
+    }
+    ctx.stroke(); ctx.globalAlpha = 1;
+  }
+  // Robos am Rand zusätzlich auf der gegenüberliegenden Seite zeichnen
+  const rad = Math.hypot(ROBO_LEN, ROBO_WID) / 2 + 3;
+  for (const r of robos.values()) {
+    const oxs = [0], oys = [0];
+    if (r.x < rad) oxs.push(FIELD_W); else if (r.x > FIELD_W - rad) oxs.push(-FIELD_W);
+    if (r.y < rad) oys.push(FIELD_H); else if (r.y > FIELD_H - rad) oys.push(-FIELD_H);
+    for (const ox of oxs) for (const oy of oys) drawRobo(r, s, ink, or, bl, ox, oy);
+  }
+  const a = activeRobo();
+  if (a) {
+    const deg = ((a.th * 180 / Math.PI + 90) % 360 + 360) % 360;
+    $("pose").textContent = `${a.name}: x=${a.x.toFixed(0)} cm  y=${a.y.toFixed(0)} cm  Richtung=${deg.toFixed(0)}°`;
+  } else $("pose").textContent = "";
+}
+
+function drawRobo(robo, s, ink, or, bl, ox = 0, oy = 0) {
+  const active = robo.name === activeName;
+  const px = robo.x + ox, py = robo.y + oy;
+  ctx.save();
+  ctx.translate(px * s, py * s);
+  ctx.rotate(robo.th);
+  ctx.scale(s, s);
+  // Räder (x = vorne, y = rechts in Fahrtrichtung)
+  drawWheel(0, -ROBO_WID / 2 - 2, robo.wheelL, robo.motorL, or, bl, ink); // links
+  drawWheel(0, ROBO_WID / 2 + 2, robo.wheelR, robo.motorR, or, bl, ink);  // rechts
+  // Körper in Robo-Farbe
+  ctx.fillStyle = robo.color;
+  ctx.strokeStyle = ink; ctx.lineWidth = (active ? 3 : 1.2) / s * 2;
+  roundRect(-ROBO_LEN / 2, -ROBO_WID / 2, ROBO_LEN, ROBO_WID, 3);
+  ctx.fill(); ctx.stroke();
+  // Richtungspfeil
+  ctx.fillStyle = "#fff";
+  ctx.beginPath(); ctx.moveTo(ROBO_LEN / 2 - 1, 0); ctx.lineTo(ROBO_LEN / 2 - 6, -4); ctx.lineTo(ROBO_LEN / 2 - 6, 4); ctx.closePath(); ctx.fill();
+  ctx.restore();
+  // Name auf dem Robo, ungedreht, damit lesbar
+  const maxW = ROBO_WID * s - 4;
+  let size = 14;
+  ctx.font = `bold ${size}px system-ui,sans-serif`;
+  while (size > 8 && ctx.measureText(robo.name).width > maxW) {
+    size--; ctx.font = `bold ${size}px system-ui,sans-serif`;
+  }
+  let label = robo.name;
+  if (ctx.measureText(label).width > maxW) {
+    while (label.length > 1 && ctx.measureText(label + "…").width > maxW) label = label.slice(0, -1);
+    label += "…";
+  }
+  ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  ctx.lineWidth = 3; ctx.strokeStyle = "rgba(0,0,0,.55)"; ctx.fillStyle = "#fff";
+  ctx.strokeText(label, px * s, py * s);
+  ctx.fillText(label, px * s, py * s);
+  ctx.textAlign = "start"; ctx.textBaseline = "alphabetic";
+}
+
+function drawWheel(x, y, rot, motor, or, bl, ink) {
+  const L = 8, W = 3.5;
+  ctx.fillStyle = motor.direction === "forward" ? or : motor.direction === "backward" ? bl : ink;
+  ctx.fillRect(x - L / 2, y - W / 2, L, W);
+  // Profilstriche bewegen sich mit der Drehung
+  ctx.strokeStyle = css("--card"); ctx.lineWidth = 0.6;
+  const off = ((rot % 2) + 2) % 2;
+  for (let i = -L / 2 + off; i < L / 2; i += 2) {
+    ctx.beginPath(); ctx.moveTo(x + i, y - W / 2); ctx.lineTo(x + i, y + W / 2); ctx.stroke();
+  }
+}
+
+function roundRect(x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+}
+
+let lastT = performance.now();
+function frame(t) {
+  const dt = Math.min(0.1, (t - lastT) / 1000); lastT = t;
+  step(dt); draw();
+  requestAnimationFrame(frame);
+}
+
+// ---------- Log ----------
+function log(dir, payload, cls, msg) {
+  const el = document.createElement("div");
+  const time = new Date().toLocaleTimeString("de-DE");
+  el.innerHTML = `<span class="t"></span> <span class="d"></span> <span class="p"></span><br><span class="${cls}"></span>`;
+  el.querySelector(".t").textContent = time;
+  el.querySelector(".d").textContent = dir;
+  el.querySelector(".p").textContent = payload;
+  el.querySelector("." + cls).textContent = "→ " + msg;
+  const box = $("log");
+  box.prepend(el);
+  while (box.children.length > LOG_MAX) box.lastChild.remove();
+}
+
+// ---------- MQTT ----------
+let client = null;
+const MOVEMENT_RE = /^robos\/([^/]+)\/movement$/;
+function movementTopics() {
+  const p = parseNames();
+  return p.wildcard ? ["robos/+/movement"] : p.names.map(n => `robos/${n}/movement`);
+}
+const speedTopic = name => `robos/${name}/current_speed`;
+function showTopics() {
+  const p = parseNames();
+  const sendet = p.wildcard ? "robos/<jeder empfangene Robo>/current_speed" : p.names.map(speedTopic).join(", ");
+  $("topics").innerHTML = "";
+  $("topics").append("abonniert: " + movementTopics().join(", "), document.createElement("br"), "sendet: " + sendet);
+}
+function setStatus(state, text) {
+  $("dot").className = "dot " + state;
+  $("statusTxt").textContent = text;
+  $("btnConnect").textContent = client ? "Trennen" : "Verbinden";
+  $("name").disabled = !!client;   // Namen nur getrennt änderbar
+  $("hint").classList.toggle("show", state === "err");
+}
+
+function connect() {
+  if (typeof mqtt === "undefined") {
+    setStatus("err", "mqtt.js nicht geladen (Internet/CDN?)");
+    return;
+  }
+  const url = $("url").value.trim();
+  localStorage.setItem("robosim.url", url);
+  localStorage.setItem("robosim.name", $("name").value.trim());
+  const subs = movementTopics();
+  let c;
+  try {
+    c = client = mqtt.connect(url, {
+      clientId: "robosim_" + Math.random().toString(16).slice(2, 8),
+      reconnectPeriod: 0, connectTimeout: 5000,
+    });
+  } catch (e) {
+    client = null; setStatus("err", "Fehler: " + e.message); return;
+  }
+  setStatus("wait", "verbinde …");
+  c.on("connect", () => {
+    c.subscribe(subs, err => {
+      if (err) setStatus("err", "subscribe fehlgeschlagen");
+      else { setStatus("on", "verbunden"); log("system", url, "ok", "verbunden, abonniert " + subs.join(", ")); }
+    });
+  });
+  c.on("message", (topic, payload) => {
+    const m = MOVEMENT_RE.exec(topic);
+    if (!m) return;
+    if (!wildcard && !robos.has(m[1])) return;
+    const r = getRobo(m[1]);
+    applyCommand(payload.toString(), "◀ " + topic, r);
+  });
+  c.on("error", e => log("system", url, "err", e.message || String(e)));
+  c.on("close", () => {
+    if (client !== c) return;          // absichtlich getrennt
+    const wasOn = $("dot").classList.contains("on");
+    c.end(true); client = null;
+    setStatus(wasOn ? "" : "err", wasOn ? "getrennt" : "keine Verbindung");
+    stopAll(); // wie Robo.fehler()
+  });
+}
+function disconnect() {
+  const c = client; client = null;
+  if (c) c.end(true);
+  stopAll();
+  setStatus("", "getrennt");
+}
+
+// ---------- Poti ----------
+function potiPct() { return Math.round(Number($("poti").value) * 100 / ADC_MAX); }
+function updatePoti() { $("potiVal").textContent = $("poti").value; $("potiPct").textContent = potiPct(); }
+setInterval(() => {
+  if (!client || !client.connected || !$("potiSend").checked) return;
+  const v = String($("poti").value);
+  for (const name of robos.keys()) {
+    const t = speedTopic(name);
+    client.publish(t, v);
+    log("▶ " + t, v, "out", "gesendet");
+  }
+}, POTI_INTERVALL_MS);
+
+// ---------- UI ----------
+$("url").value = localStorage.getItem("robosim.url") || "ws://192.168.223.219:9001";
+$("name").value = localStorage.getItem("robosim.name") || "rob";
+$("name").addEventListener("input", showTopics);
+$("name").addEventListener("change", () => { localStorage.setItem("robosim.name", $("name").value.trim()); rebuildRobos(); });
+$("btnConnect").onclick = () => client ? disconnect() : connect();
+$("btnReset").onclick = () => { stopAll(); for (const r of robos.values()) resetRobo(r); };
+$("btnClearTrail").onclick = () => { for (const r of robos.values()) r.trail = []; };
+$("btnStop").onclick = stopAll;
+$("activeRobo").onchange = e => { if (e.target.value) { activeName = e.target.value; updateMotorUI(); } };
+cv.addEventListener("click", e => {
+  const rect = cv.getBoundingClientRect();
+  const fx = (e.clientX - rect.left) / rect.width * FIELD_W, fy = (e.clientY - rect.top) / rect.height * FIELD_H;
+  let best = null, bestD = ROBO_LEN;
+  for (const r of robos.values()) {
+    const dx = Math.abs(r.x - fx), dy = Math.abs(r.y - fy);   // Abstand über verbundene Ränder
+    const d = Math.hypot(Math.min(dx, FIELD_W - dx), Math.min(dy, FIELD_H - dy));
+    if (d < bestD) { best = r; bestD = d; }
+  }
+  if (best) { activeName = best.name; $("activeRobo").value = best.name; updateMotorUI(); }
+});
+$("btnClearLog").onclick = () => { $("log").innerHTML = ""; };
+$("poti").oninput = updatePoti;
+
+for (const [k, [fl, fr, label]] of Object.entries(MOTOR_FACTORS)) {
+  const b = document.createElement("button");
+  b.textContent = `${k}. ${label}`;
+  b.onclick = () => {
+    const r = activeRobo();
+    if (!r) { log("lokal", "", "warn", "kein Robo ausgewählt"); return; }
+    const sp = potiPct();
+    const m = f => ({ direction: f >= 0 ? "forward" : "backward", speed: Math.round(Math.abs(f) * sp) });
+    applyCommand(JSON.stringify({ motor_left: m(fl), motor_right: m(fr) }), "lokal → " + r.name, r);
+  };
+  $("testBtns").append(b);
+}
+
+rebuildRobos(); updatePoti(); setStatus("", "getrennt");
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
