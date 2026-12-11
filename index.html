@@ -28,7 +28,22 @@ button.primary{background:var(--or);border-color:var(--or);color:#fff}
 .dot.on{background:var(--ok)}.dot.err{background:var(--err)}.dot.wait{background:var(--warn)}
 code,.mono{font-family:ui-monospace,monospace;font-size:13px}
 .topics{font-size:12px;color:var(--mute);margin-top:6px}
-canvas{width:100%;display:block;border-radius:8px;background:light-dark(#f7f8fa,#18191c)}
+:root{--field-reserve:310px;--zoom:1}
+canvas{display:block;margin:0 auto;aspect-ratio:3/2;border-radius:8px;background:light-dark(#f7f8fa,#18191c);
+  width:calc(min(100%, (100vh - var(--field-reserve)) * 1.5) * var(--zoom));
+  width:calc(min(100%, (100dvh - var(--field-reserve)) * 1.5) * var(--zoom))}
+.fieldhead{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px}
+.fieldhead h2{margin:0}
+.zoom{display:inline-flex;align-items:center;gap:6px;margin:0;font-size:13px}
+.zoom input[type=range]{width:120px}
+.zoom output{min-width:3.2em;text-align:right}
+details.card>summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:6px}
+details.card>summary::-webkit-details-marker{display:none}
+details.card>summary::before{content:"▸";color:var(--mute);font-size:13px;width:1em}
+details.card[open]>summary::before{content:"▾"}
+details.card>summary h2{margin:0}
+details.card[open]>summary{margin-bottom:8px}
+details.card>summary .status{margin-left:auto}
 .motors{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px}
 .motor{font-size:13px}
 .bar{height:10px;border-radius:5px;background:var(--line);overflow:hidden;margin-top:3px}
@@ -42,8 +57,8 @@ canvas{width:100%;display:block;border-radius:8px;background:light-dark(#f7f8fa,
 input[type=range]{width:100%}
 select{padding:4px 6px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--ink);font:14px ui-monospace,monospace}
 input:disabled{opacity:.6}
-details{font-size:13px;color:var(--mute)}
-details pre{background:light-dark(#f4f5f7,#2a2d31);padding:8px;border-radius:6px;color:var(--ink)}
+details.help{font-size:13px;color:var(--mute)}
+details.help pre{background:light-dark(#f4f5f7,#2a2d31);padding:8px;border-radius:6px;color:var(--ink)}
 .hint{display:none;margin-top:8px;padding:8px;border-radius:6px;border:1px solid var(--err);font-size:13px}
 .hint.show{display:block}
 </style>
@@ -56,8 +71,11 @@ details pre{background:light-dark(#f4f5f7,#2a2d31);padding:8px;border-radius:6px
 <main>
   <div class="col">
     <div class="card">
-      <h2>Spielfeld</h2>
-      <canvas id="field" width="900" height="600"></canvas>
+      <div class="fieldhead">
+        <h2>Spielfeld</h2>
+        <label class="zoom" for="zoom">Zoom <input type="range" id="zoom" min="30" max="100" step="1" value="100"> <output id="zoomVal" class="mono">100 %</output></label>
+      </div>
+      <canvas id="field"></canvas>
       <div class="row" style="margin-top:10px">
         <label for="activeRobo" style="margin:0">Ausgewählter Robo (auch per Klick aufs Feld):</label>
         <select id="activeRobo"></select>
@@ -73,26 +91,25 @@ details pre{background:light-dark(#f4f5f7,#2a2d31);padding:8px;border-radius:6px
         <span class="mono" id="pose" style="color:var(--mute)"></span>
       </div>
     </div>
-    <div class="card">
-      <h2>Lokale Testbefehle (ohne Broker)</h2>
+    <details class="card" open data-key="test">
+      <summary><h2>Lokale Testbefehle (ohne Broker)</h2></summary>
       <p style="margin:0 0 8px;font-size:13px;color:var(--mute)">Menüpunkte 1–7 aus <code>robo_control.py</code> mit der aktuellen Poti-Geschwindigkeit, direkt im Simulator für den ausgewählten Robo ausgeführt.</p>
       <div class="grid7" id="testBtns"></div>
-    </div>
+    </details>
   </div>
   <div class="col">
-    <div class="card">
-      <h2>Verbindung</h2>
+    <details class="card" open data-key="connection">
+      <summary><h2>Verbindung</h2><span class="status"><span class="dot" id="dot"></span><span id="statusTxt">getrennt</span></span></summary>
       <label for="url">Broker (WebSocket)</label>
       <input type="text" id="url">
       <label for="name">Robo-Name(n) – Komma-getrennt, <code>*</code> = alle</label>
       <input type="text" id="name" placeholder="rob1, rob2 oder *">
       <div class="row" style="margin-top:10px">
         <button class="primary" id="btnConnect">Verbinden</button>
-        <span class="status"><span class="dot" id="dot"></span><span id="statusTxt">getrennt</span></span>
       </div>
       <div class="topics mono" id="topics"></div>
       <div class="hint" id="hint">Keine Verbindung. Der Broker braucht einen <b>WebSocket-Listener</b> (siehe unten). Seite lokal öffnen (<code>file://</code> oder <code>http://</code>), nicht über <code>https://</code> – sonst blockiert der Browser <code>ws://</code>.</div>
-      <details style="margin-top:8px">
+      <details class="help" style="margin-top:8px">
         <summary>mosquitto für WebSockets konfigurieren</summary>
         <pre>listener 1883
 listener 9001
@@ -100,20 +117,20 @@ protocol websockets
 allow_anonymous true</pre>
         In <code>mosquitto.conf</code> eintragen, Broker neu starten. URL dann <code>ws://&lt;broker-ip&gt;:9001</code>.
       </details>
-    </div>
-    <div class="card">
-      <h2>Poti (current_speed)</h2>
+    </details>
+    <details class="card" open data-key="poti">
+      <summary><h2>Poti (current_speed)</h2></summary>
       <div class="row"><input type="range" id="poti" min="0" max="4095" value="2048"></div>
       <div class="row" style="justify-content:space-between">
         <span class="mono">Rohwert: <b id="potiVal">2048</b> (≈ <span id="potiPct">50</span> %)</span>
         <label style="margin:0"><input type="checkbox" id="potiSend" checked> jede Sekunde senden</label>
       </div>
-    </div>
-    <div class="card">
-      <h2>Nachrichten</h2>
+    </details>
+    <details class="card" open data-key="log">
+      <summary><h2>Nachrichten</h2></summary>
       <div id="log"></div>
       <div class="row" style="margin-top:6px"><button id="btnClearLog">Log leeren</button></div>
-    </div>
+    </details>
   </div>
 </main>
 <script>
@@ -305,25 +322,36 @@ function stepRobo(robo, dt) {
 const cv = $("field"), ctx = cv.getContext("2d");
 function css(name) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
 
+// Größe kommt aus CSS; hier nur die Pixel-Auflösung (× devicePixelRatio) anpassen.
+let cssW = 0, cssH = 0, dpr = 1;
+new ResizeObserver(() => {
+  dpr = window.devicePixelRatio || 1;
+  cssW = cv.clientWidth; cssH = cv.clientHeight;
+  cv.width = Math.round(cssW * dpr); cv.height = Math.round(cssH * dpr);
+  draw();
+}).observe(cv);
+
 function draw() {
-  const s = cv.width / FIELD_W;
+  if (!cssW) return;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const s = cssW / FIELD_W;
   const ink = css("--ink"), line = css("--line"), mute = css("--mute"), or = css("--or"), bl = css("--bl");
-  ctx.clearRect(0, 0, cv.width, cv.height);
+  ctx.clearRect(0, 0, cssW, cssH);
   // Raster alle 10 cm, kräftiger alle 50 cm
   for (let x = 0; x <= FIELD_W; x += 10) {
     ctx.strokeStyle = line; ctx.globalAlpha = x % 50 ? 0.35 : 0.9; ctx.lineWidth = 1;
-    ctx.beginPath(); ctx.moveTo(x * s, 0); ctx.lineTo(x * s, cv.height); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(x * s, 0); ctx.lineTo(x * s, cssH); ctx.stroke();
   }
   for (let y = 0; y <= FIELD_H; y += 10) {
     ctx.strokeStyle = line; ctx.globalAlpha = y % 50 ? 0.35 : 0.9;
-    ctx.beginPath(); ctx.moveTo(0, y * s); ctx.lineTo(cv.width, y * s); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(0, y * s); ctx.lineTo(cssW, y * s); ctx.stroke();
   }
   ctx.globalAlpha = 1;
   ctx.fillStyle = mute; ctx.font = "12px ui-monospace,monospace";
-  ctx.fillText("Raster 10 cm", 6, cv.height - 6);
+  ctx.fillText("Raster 10 cm", 6, cssH - 6);
   if (robos.size === 0) {
     ctx.textAlign = "center"; ctx.font = "16px system-ui,sans-serif";
-    ctx.fillText(wildcard ? "Warte auf Fahrbefehle auf robos/+/movement …" : "Kein Robo", cv.width / 2, cv.height / 2);
+    ctx.fillText(wildcard ? "Warte auf Fahrbefehle auf robos/+/movement …" : "Kein Robo", cssW / 2, cssH / 2);
     ctx.textAlign = "start";
   }
   // Spuren
@@ -537,6 +565,23 @@ cv.addEventListener("click", e => {
   if (best) { activeName = best.name; $("activeRobo").value = best.name; updateMotorUI(); }
 });
 $("btnClearLog").onclick = () => { $("log").innerHTML = ""; };
+
+// Zoom (30–100 % der automatisch ermittelten Feldgröße)
+function setZoom(pct) {
+  pct = Math.max(30, Math.min(100, Math.round(Number(pct) || 100)));
+  $("zoom").value = pct; $("zoomVal").textContent = pct + " %";
+  document.documentElement.style.setProperty("--zoom", pct / 100);
+  return pct;
+}
+setZoom(localStorage.getItem("robosim.zoom") ?? 100);
+$("zoom").oninput = e => localStorage.setItem("robosim.zoom", setZoom(e.target.value));
+
+// Einklappbare Karten: Zustand je data-key speichern
+for (const d of document.querySelectorAll("details.card[data-key]")) {
+  const key = "robosim.collapsed." + d.dataset.key;
+  if (localStorage.getItem(key) === "1") d.open = false;
+  d.addEventListener("toggle", () => localStorage.setItem(key, d.open ? "0" : "1"));
+}
 $("poti").oninput = updatePoti;
 
 for (const [k, [fl, fr, label]] of Object.entries(MOTOR_FACTORS)) {
